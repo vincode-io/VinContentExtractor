@@ -152,7 +152,7 @@ extension ContentExtractor {
 	/// Tidies the edges of the selection: removes a leading heading that repeats the title,
 	/// since readers show the title separately, and trims page chrome the model let through.
 	static func refine(_ blocks: [ContentBlock], title: String?) -> [ContentBlock] {
-		var blocks = trimmingEdges(of: blocks[...])
+		var blocks = trimmingEdges(of: droppingTrailingBlocks(of: blocks)[...])
 
 		if let first = blocks.first, first.isHeading, let title, isSameTitle(first.text, title) {
 			blocks = blocks.dropFirst()
@@ -171,6 +171,42 @@ extension ContentExtractor {
 			return false
 		}
 		return longer.range(of: shorter, options: options) != nil
+	}
+
+	/// Drops selected blocks after the end of the article body that aren't prose, such as
+	/// "More stories" cards, popular-story lists, bylines, and timestamps.
+	///
+	/// The model classifies a page in chunks without seeing the others, so a chunk that holds
+	/// only footer content often has much of it marked as content anyway. The container with the
+	/// most non-link text is taken as the article body. If the blocks selected after its last
+	/// block have a real share of prose, they're kept as a later part of the article. Otherwise
+	/// only their sentence-length text, such as footnotes, is kept.
+	static func droppingTrailingBlocks(of blocks: [ContentBlock]) -> [ContentBlock] {
+		var proseByContainer = [String: Double]()
+		for block in blocks {
+			proseByContainer[block.container, default: 0] += proseLength(of: block)
+		}
+
+		// An unnamed container says nothing about where a block sits, so it can't mark the body's end.
+		guard let (bodyContainer, bodyProse) = proseByContainer.max(by: { $0.value < $1.value }),
+			  bodyProse > 0, !bodyContainer.isEmpty,
+			  let lastBodyIndex = blocks.lastIndex(where: { $0.container == bodyContainer }) else {
+			return blocks
+		}
+
+		let tail = blocks[(lastBodyIndex + 1)...]
+		let tailProse = tail.reduce(0) { $0 + proseLength(of: $1) }
+		guard tailProse < bodyProse / 4 else {
+			return blocks
+		}
+		return Array(blocks[...lastBodyIndex]) + tail.filter { proseLength(of: $0) > 0 }
+	}
+
+	/// The length of a block's text that isn't inside links, counting only sentence-length text.
+	/// Headings, bylines, and timestamps are left out so a stack of story cards doesn't add up to prose.
+	private static func proseLength(of block: ContentBlock) -> Double {
+		let length = Double(block.text.count) * (1 - block.linkDensity)
+		return length >= 80 && !block.isHeading ? length : 0
 	}
 
 	/// Drops short blocks at the end of the selection that sit outside the article's main

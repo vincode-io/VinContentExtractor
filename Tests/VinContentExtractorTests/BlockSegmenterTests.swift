@@ -54,6 +54,20 @@ struct BlockSegmenterTests {
 		#expect(try #require(blocks.last).linkDensity == 0)
 	}
 
+	@Test(arguments: [
+		(#"<a href="/tech/1042"><img src="a.jpg" alt="Story"></a>"#, 1.0),
+		(#"<a href="https://example.com/a-story"><img src="a.jpg"></a>"#, 1.0),
+		(#"<a href="https://cdn.example.com/a-large.JPG?w=2000"><img src="a.jpg"></a>"#, 0.0),
+		(##"<a href="#photo"><img src="a.jpg"></a>"##, 0.0),
+		(#"<img src="a.jpg">"#, 0.0),
+	])
+	func countsImagesLinkingToOtherPagesAsLinks(html: String, expected: Double) throws {
+		let block = try #require(blocks(for: "<body><div>\(html)</div></body>").first)
+
+		#expect(block.hasMedia)
+		#expect(block.linkDensity == expected)
+	}
+
 	@Test func keepsImagesWithoutText() throws {
 		let blocks = blocks(for: #"<body><div><img src="a.jpg" alt="A cat"></div><div>   </div></body>"#)
 		let image = try #require(blocks.first)

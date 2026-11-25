@@ -86,13 +86,20 @@ struct BlockSegmenter {
 			.compactMap { $0.attribute("alt")?.collapsingWhitespace }
 			.first { !$0.isEmpty }
 
+		// Images that link to other pages, such as story cards, count as links even though they have no text.
+		let linkDensity = if text.isEmpty {
+			hasMedia && mediaNodes.allSatisfy(Self.linksToAnotherPage) ? 1.0 : 0
+		} else {
+			min(1, Double(linkText) / Double(text.count))
+		}
+
 		blocks.append(ContentBlock(
 			number: blocks.count + 1,
 			tag: tag,
 			nodes: nodes,
 			container: container,
 			text: text,
-			linkDensity: text.isEmpty ? 0 : min(1, Double(linkText) / Double(text.count)),
+			linkDensity: linkDensity,
 			mediaDescription: altText,
 			hasMedia: hasMedia
 		))
@@ -102,6 +109,19 @@ struct BlockSegmenter {
 	private static func containsBlock(_ node: HTMLNode) -> Bool {
 		node.firstDescendant { $0.isElement && !HTMLElements.inline.contains($0.name) } != nil
 	}
+
+	/// Whether a media element is wrapped in a link to another page. Links to an image file,
+	/// usually a larger copy of the same picture, don't count.
+	private static func linksToAnotherPage(_ media: HTMLNode) -> Bool {
+		guard let href = media.ancestors.first(where: { $0.name == "a" })?.attribute("href"),
+			  !href.isEmpty, !href.hasPrefix("#") else {
+			return false
+		}
+		let pathExtension = URL(string: href)?.pathExtension.lowercased() ?? ""
+		return !imageFileExtensions.contains(pathExtension)
+	}
+
+	private static let imageFileExtensions: Set<String> = ["avif", "gif", "heic", "jpeg", "jpg", "png", "svg", "webp"]
 
 	/// A compact CSS-like description of an element, such as `div#main.post-body`,
 	/// or an empty string for an element with no identifying attributes.

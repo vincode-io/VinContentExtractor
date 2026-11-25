@@ -51,6 +51,60 @@ struct BlockSelectionTests {
 		#expect(ContentExtractor.refine(blocks, title: "Other").map(\.tag) == ["h1", "p"])
 	}
 
+	/// The shape of a Verge article: a headline, a body split by a related-stories box, then
+	/// a popular list and "More in" story cards whose images link to other articles.
+	private static let storyCardPageHTML = """
+		<div class="headline"><h1>Breach leaked customer emails</h1><p>The company says its vaults weren't compromised.</p></div>
+		<div class="article-body">\
+		<p>The company says a hacker stole customer names and email addresses after gaining access to its backend systems this month.</p>\
+		<p>It began investigating the incident last week, after an attacker gained access to an employee's corporate account and its tokens.</p>\
+		<p>The stolen data also included tokens from certain emailed invitation links, which attackers can't use alone to open an account.</p>\
+		</div>
+		<div class="related"><h3>Related</h3><ul><li><a href="/earlier">An earlier story</a></li></ul></div>
+		<div class="article-body"><p>The company also disabled the affected account, rotated internal credentials, and added new detection rules.</p></div>
+		<div class="most-popular"><h2>Most Popular</h2><ol><li><a href="/p1">Popular one</a></li><li><a href="/p2">Popular two</a></li></ol></div>
+		<div class="more"><h2>More in Tech</h2></div>
+		""" + (1...3).map { number in
+			"""
+			<div class="card-image"><a href="/tech/\(number)"><img src="\(number).jpg" alt="Story \(number)"></a></div>\
+			<div class="card-title"><a href="/tech/\(number)">Story \(number)</a></div>\
+			<div class="card-meta">Emma Roth, two hours ago</div>
+			"""
+		}.joined()
+
+	@Test(arguments: [
+		// The model's picks on the real page included the popular list and every story card.
+		(Set([1, 2, 3, 4, 5, 8]).union(9...20), [2, 3, 4, 5, 8]),
+		// It also missed the paragraph after the related box, leaving the cards to follow the body directly.
+		(Set([1, 2, 3, 4, 5]).union(9...20), [2, 3, 4, 5]),
+	])
+	func dropsStoryCardsAfterArticleBody(selected: Set<Int>, expected: [Int]) {
+		let blocks = BlockSegmenter.segment(HTMLParser.parse(Self.storyCardPageHTML))
+		let refined = ContentExtractor.refine(blocks.filter { selected.contains($0.number) }, title: "Breach leaked customer emails")
+
+		#expect(blocks.count == 20)
+		#expect(refined.map(\.number) == expected)
+	}
+
+	@Test func keepsTrailingBlocksWithSubstantialProse() {
+		let paragraph = "<p>\(String(repeating: "Some words of the article. ", count: 6))</p>"
+		let blocks = BlockSegmenter.segment(HTMLParser.parse(#"<div class="body">\#(paragraph)\#(paragraph)</div><div class="part-two">\#(paragraph)</div>"#))
+
+		#expect(ContentExtractor.droppingTrailingBlocks(of: blocks).map(\.number) == [1, 2, 3])
+	}
+
+	@Test func keepsFootnotesAfterArticleBody() {
+		let paragraph = "<p>\(String(repeating: "Some words of the article. ", count: 6))</p>"
+		let blocks = BlockSegmenter.segment(HTMLParser.parse("""
+			<div class="body">\(String(repeating: paragraph, count: 5))</div>
+			<div class="footnotes"><ol><li>A footnote that explains one of the points made in the article above in a little more detail.</li></ol></div>
+			<div class="next"><p><a href="/next">Next: Another story</a></p></div>
+			<div class="footer"><p>© 2026 Example</p></div>
+			"""))
+
+		#expect(ContentExtractor.droppingTrailingBlocks(of: blocks).map(\.tag) == ["p", "p", "p", "p", "p", "ol"])
+	}
+
 	@Test func promptLinesDescribeBlocks() throws {
 		let blocks = BlockSegmenter.segment(HTMLParser.parse(#"<div class="nav"><p><a href="/">Home</a></p></div><img src="a.jpg" alt="Chart">"#))
 
