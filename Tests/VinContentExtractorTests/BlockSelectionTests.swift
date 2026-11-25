@@ -93,6 +93,27 @@ struct BlockSelectionTests {
 		#expect(ContentExtractor.droppingTrailingBlocks(of: blocks).map(\.number) == [1, 2, 3])
 	}
 
+	@Test func dropsRelatedLinkBoxInsideArticleBody() {
+		let paragraph = "<p>\(String(repeating: "Some words of the article. ", count: 6))</p>"
+		let blocks = BlockSegmenter.segment(HTMLParser.parse("""
+			<div class="body">\(paragraph)<ul><li><a href="/a">A source the article links to</a></li></ul></div>
+			<div class="related"><h3>Related</h3><ul><li><a href="/b">Another story</a></li><li><a href="/c">One more story</a></li></ul></div>
+			<div class="body">\(paragraph)</div>
+			"""))
+
+		#expect(ContentExtractor.droppingLinkBoxes(of: blocks).map(\.number) == [1, 2, 5])
+	}
+
+	@Test func dropsRepeatedText() {
+		let blocks = BlockSegmenter.segment(HTMLParser.parse("""
+			<div class="dek"><p>A dek that sums up the story in a sentence or two.</p></div>
+			<div class="dek-mobile"><p>A dek that sums up the story in a sentence or two.</p></div>
+			<p>* * *</p><p>Body.</p><p>* * *</p>
+			"""))
+
+		#expect(ContentExtractor.droppingRepeatedText(of: blocks).map(\.number) == [1, 3, 4, 5])
+	}
+
 	@Test func keepsFootnotesAfterArticleBody() {
 		let paragraph = "<p>\(String(repeating: "Some words of the article. ", count: 6))</p>"
 		let blocks = BlockSegmenter.segment(HTMLParser.parse("""

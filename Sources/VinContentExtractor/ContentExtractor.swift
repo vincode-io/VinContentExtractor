@@ -103,13 +103,15 @@ extension ContentExtractor {
 		}
 	}
 
-	/// Adds the article's lead image when it sits above the selected text.
+	/// Adds the article's lead image, and its caption, when it sits above the selected text.
 	///
 	/// Hero images usually come right before the first paragraph, often without alt text,
 	/// so the model sees nothing but "image" and leaves them out. The image that matches
-	/// the page's `og:image` is restored first. Failing that, an image directly above the
-	/// first selected paragraph, in the same container, is kept. Headings are skipped when
-	/// finding the first paragraph, since the hero often sits between the title and the text.
+	/// the page's `og:image` is restored first, looking as far down as the start of the
+	/// article body, since a selected dek or byline often sits above the hero. Failing that,
+	/// an image directly above the first selected paragraph, in the same container, is kept.
+	/// Headings are skipped when finding the first paragraph, since the hero often sits
+	/// between the title and the text.
 	static func includingLeadImage(in blocks: [ContentBlock], selected: [ContentBlock], imageURL: String?) -> [ContentBlock] {
 		guard let anchor = selected.first(where: { !$0.isHeading }),
 			  let anchorIndex = blocks.firstIndex(where: { $0.number == anchor.number }) else {
@@ -121,7 +123,11 @@ extension ContentExtractor {
 		}
 
 		let selectedNumbers = Set(selected.map(\.number))
-		let leadingBlocks = blocks[..<anchorIndex].filter { !selectedNumbers.contains($0.number) }
+		let bodyStartIndex = articleBody(in: selected).flatMap { body in
+			blocks.firstIndex { $0.container == body.container && selectedNumbers.contains($0.number) }
+		}
+		let searchEndIndex = max(anchorIndex, bodyStartIndex ?? anchorIndex)
+		let leadingBlocks = blocks[..<searchEndIndex].filter { !selectedNumbers.contains($0.number) }
 		var leadImage: ContentBlock?
 
 		if let imageURL {
@@ -138,21 +144,39 @@ extension ContentExtractor {
 			}
 		}
 
-		guard let leadImage else {
+		guard let leadImage, let leadImageIndex = blocks.firstIndex(where: { $0.number == leadImage.number }) else {
 			return selected
 		}
+
+		// Bring along the caption and credit lines that follow the image, once each, since some
+		// pages repeat the caption for a lightbox.
+		var captionTexts = Set(selected.map(\.text))
+		let captions = blocks[(leadImageIndex + 1)...]
+			.prefix { !selectedNumbers.contains($0.number) && isCaption($0) }
+			.filter { captionTexts.insert($0.text).inserted }
 
 		// Keep the image in its original position relative to any selected headings.
 		var result = selected
 		let insertionIndex = result.firstIndex { $0.number > leadImage.number } ?? result.endIndex
-		result.insert(leadImage, at: insertionIndex)
+		result.insert(contentsOf: [leadImage] + captions, at: insertionIndex)
 		return result
 	}
 
-	/// Tidies the edges of the selection: removes a leading heading that repeats the title,
-	/// since readers show the title separately, and trims page chrome the model let through.
+	/// Whether a block is a short caption or credit line, inside a `figcaption` or a container named for captions.
+	private static func isCaption(_ block: ContentBlock) -> Bool {
+		guard !block.hasMedia, !block.isHeading, !block.text.isEmpty, block.text.count < 300, block.linkDensity < 0.5 else {
+			return false
+		}
+		// The segmenter always names `figcaption` containers, so this covers both cases.
+		return block.container.lowercased().contains("caption")
+	}
+
+	/// Tidies the selection: drops footer content and link boxes the model let through and text
+	/// repeated on the page, removes a leading heading that repeats the title, since readers show
+	/// the title separately, and trims page chrome from the edges.
 	static func refine(_ blocks: [ContentBlock], title: String?) -> [ContentBlock] {
-		var blocks = trimmingEdges(of: droppingTrailingBlocks(of: blocks)[...])
+		let cleaned = droppingRepeatedText(of: droppingLinkBoxes(of: droppingTrailingBlocks(of: blocks)))
+		var blocks = trimmingEdges(of: cleaned[...])
 
 		if let first = blocks.first, first.isHeading, let title, isSameTitle(first.text, title) {
 			blocks = blocks.dropFirst()
@@ -182,24 +206,67 @@ extension ContentExtractor {
 	/// block have a real share of prose, they're kept as a later part of the article. Otherwise
 	/// only their sentence-length text, such as footnotes, is kept.
 	static func droppingTrailingBlocks(of blocks: [ContentBlock]) -> [ContentBlock] {
-		var proseByContainer = [String: Double]()
-		for block in blocks {
-			proseByContainer[block.container, default: 0] += proseLength(of: block)
-		}
-
-		// An unnamed container says nothing about where a block sits, so it can't mark the body's end.
-		guard let (bodyContainer, bodyProse) = proseByContainer.max(by: { $0.value < $1.value }),
-			  bodyProse > 0, !bodyContainer.isEmpty,
-			  let lastBodyIndex = blocks.lastIndex(where: { $0.container == bodyContainer }) else {
+		guard let body = articleBody(in: blocks),
+			  let lastBodyIndex = blocks.lastIndex(where: { $0.container == body.container }) else {
 			return blocks
 		}
 
 		let tail = blocks[(lastBodyIndex + 1)...]
 		let tailProse = tail.reduce(0) { $0 + proseLength(of: $1) }
-		guard tailProse < bodyProse / 4 else {
+		guard tailProse < body.prose / 4 else {
 			return blocks
 		}
 		return Array(blocks[...lastBodyIndex]) + tail.filter { proseLength(of: $0) > 0 }
+	}
+
+	/// Drops boxes of links the model let through, such as a "Related" list set between the
+	/// article's paragraphs, along with a heading that introduces one.
+	///
+	/// Only text blocks outside the article body's container are dropped, so a list of links
+	/// that's part of the article itself is kept.
+	static func droppingLinkBoxes(of blocks: [ContentBlock]) -> [ContentBlock] {
+		guard let body = articleBody(in: blocks) else {
+			return blocks
+		}
+
+		func isLinkBox(_ block: ContentBlock) -> Bool {
+			!block.hasMedia && block.linkDensity > 0.5 && block.container != body.container
+		}
+
+		return blocks.indices.compactMap { index in
+			let block = blocks[index]
+			let next = blocks.index(after: index) < blocks.endIndex ? blocks[blocks.index(after: index)] : nil
+			let introducesLinkBox = block.isHeading && next.map { $0.container == block.container && isLinkBox($0) } == true
+			return isLinkBox(block) || introducesLinkBox ? nil : block
+		}
+	}
+
+	/// Drops blocks that repeat the text of an earlier block, such as a dek that a page renders
+	/// twice for different screen sizes.
+	static func droppingRepeatedText(of blocks: [ContentBlock]) -> [ContentBlock] {
+		var seenText = Set<String>()
+		return blocks.filter { block in
+			// Short text like a "Photos" label or a section break can legitimately repeat.
+			guard !block.hasMedia, block.text.count >= 40 else {
+				return true
+			}
+			return seenText.insert(block.text).inserted
+		}
+	}
+
+	/// The container holding the most prose, taken as the article body, along with the length of that prose.
+	/// Returns `nil` if there's no prose, or if it's mostly in an unnamed container, which says nothing
+	/// about where a block sits.
+	private static func articleBody(in blocks: some Collection<ContentBlock>) -> (container: String, prose: Double)? {
+		var proseByContainer = [String: Double]()
+		for block in blocks {
+			proseByContainer[block.container, default: 0] += proseLength(of: block)
+		}
+
+		guard let (container, prose) = proseByContainer.max(by: { $0.value < $1.value }), prose > 0, !container.isEmpty else {
+			return nil
+		}
+		return (container, prose)
 	}
 
 	/// The length of a block's text that isn't inside links, counting only sentence-length text.

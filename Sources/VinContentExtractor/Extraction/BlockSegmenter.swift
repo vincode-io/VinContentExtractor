@@ -134,7 +134,7 @@ struct BlockSegmenter {
 		for className in classes {
 			description += ".\(className)"
 		}
-		let isLandmark = ["article", "main", "section", "header", "footer"].contains(node.name)
+		let isLandmark = ["article", "main", "section", "header", "footer", "figcaption"].contains(node.name)
 		guard !description.isEmpty || isLandmark else {
 			return ""
 		}

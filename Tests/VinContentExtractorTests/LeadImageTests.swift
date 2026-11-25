@@ -41,6 +41,38 @@ struct LeadImageTests {
 		#expect(result.map(\.number) == [1, 3, 4, 5])
 	}
 
+	@Test func restoresOpenGraphImageAndCaptionBelowSelectedDek() {
+		// The shape of a Verge article, where the dek and byline sit above the hero image.
+		let paragraph = "<p>\(String(repeating: "A sentence from the body of the article. ", count: 3))</p>"
+		let blocks = blocks(for: """
+			<body>
+			<div class="headline"><h1>Title</h1><p>A dek that sums up the story in a sentence.</p></div>
+			<div class="byline">by Author</div>
+			<div class="hero"><img src="https://cdn.example.com/hero.jpg?w=2400" alt="hero"></div>
+			<div><figcaption><em>The phone has 12 replaceable parts.</em></figcaption> <div class="media-caption"><cite>Photo: Someone</cite></div></div>
+			<div class="article-body">\(paragraph)\(paragraph)</div>
+			</body>
+			""")
+		let selected = blocks.filter { [2, 7, 8].contains($0.number) }
+		let result = ContentExtractor.includingLeadImage(in: blocks, selected: selected, imageURL: "https://cdn.example.com/hero.jpg?w=1200")
+
+		#expect(blocks.count == 8)
+		#expect(result.map(\.number) == [2, 4, 5, 6, 7, 8])
+	}
+
+	@Test func addsRepeatedCaptionOnce() {
+		let blocks = blocks(for: """
+			<body><div class="post">
+			<div class="lightbox"><img src="hero.jpg"></div>
+			<div class="caption-content">A caption.</div><div class="caption-content">A caption.</div>
+			<p>First.</p>
+			</div></body>
+			""")
+		let result = ContentExtractor.includingLeadImage(in: blocks, selected: [blocks[3]], imageURL: "https://example.com/hero.jpg")
+
+		#expect(result.map(\.number) == [1, 2, 4])
+	}
+
 	@Test func keepsAdjacentImageWithoutOpenGraph() {
 		let blocks = blocks(for: #"<body><div class="post"><figure><img src="a.jpg"></figure><p>First.</p></div></body>"#)
 		let result = ContentExtractor.includingLeadImage(in: blocks, selected: [blocks[1]], imageURL: nil)
