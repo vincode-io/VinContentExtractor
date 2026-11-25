@@ -1,0 +1,73 @@
+//
+//  LeadImageTests.swift
+//  VinContentExtractorTests
+//
+
+import Testing
+@testable import VinContentExtractor
+
+struct LeadImageTests {
+
+	private func blocks(for html: String) -> [ContentBlock] {
+		BlockSegmenter.segment(DocumentCleaner.clean(HTMLParser.parse(html)))
+	}
+
+	@Test(arguments: [
+		("https://example.com/uploads/2026/11/Photo.png?resize=1200,628", "photo.png"),
+		("https://i0.wp.com/example.com/uploads/photo-1024x768.jpg?w=640&ssl=1", "photo.jpg"),
+		("/uploads/photo.webp", "photo.webp"),
+	])
+	func fileKeysIgnoreHostQueryAndSizeSuffix(url: String, expected: String) {
+		#expect(ImageMatcher.fileKey(for: url) == expected)
+	}
+
+	@Test func fileKeyRejectsDataURLs() {
+		#expect(ImageMatcher.fileKey(for: "data:image/gif;base64,R0lGOD") == nil)
+	}
+
+	@Test func restoresOpenGraphImageAboveFirstParagraph() {
+		let blocks = blocks(for: """
+			<body><div class="post">
+			<h1>Title</h1>
+			<p>By Author</p>
+			<figure><img src="https://cdn.example.com/hero-1024x768.jpg" alt=""></figure>
+			<p>First paragraph.</p><p>Second paragraph.</p>
+			</div></body>
+			""")
+		let selected = blocks.filter { [1, 4, 5].contains($0.number) }
+		let result = ContentExtractor.includingLeadImage(in: blocks, selected: selected, imageURL: "https://example.com/hero.jpg?w=1200")
+
+		// The image goes back in its original place, after the selected title.
+		#expect(result.map(\.number) == [1, 3, 4, 5])
+	}
+
+	@Test func keepsAdjacentImageWithoutOpenGraph() {
+		let blocks = blocks(for: #"<body><div class="post"><figure><img src="a.jpg"></figure><p>First.</p></div></body>"#)
+		let result = ContentExtractor.includingLeadImage(in: blocks, selected: [blocks[1]], imageURL: nil)
+
+		#expect(result.map(\.number) == [1, 2])
+	}
+
+	@Test func ignoresAdjacentImageInAnotherContainer() {
+		let blocks = blocks(for: #"<body><div class="ad"><img src="ad.jpg"></div><div class="post"><p>First.</p></div></body>"#)
+		let result = ContentExtractor.includingLeadImage(in: blocks, selected: [blocks[1]], imageURL: nil)
+
+		#expect(result.map(\.number) == [2])
+	}
+
+	@Test func leavesSelectionAloneWhenLeadImageIsAlreadyIncluded() {
+		let blocks = blocks(for: #"<body><div class="post"><figure><img src="other.jpg"></figure><p>First.</p><figure><img src="hero.jpg"></figure></div></body>"#)
+		let selected = [blocks[1], blocks[2]]
+		let result = ContentExtractor.includingLeadImage(in: blocks, selected: selected, imageURL: "https://example.com/hero.jpg")
+
+		#expect(result.map(\.number) == [2, 3])
+	}
+
+	@Test func removesHeadingThatContainsTitle() {
+		let blocks = blocks(for: "<h1>Daily: November 24 – Big news today</h1><p>Body</p>")
+
+		#expect(ContentExtractor.refine(blocks, title: "November 24 – Big news today").map(\.tag) == ["p"])
+		#expect(ContentExtractor.refine(blocks, title: "News").map(\.tag) == ["h1", "p"])
+	}
+
+}
