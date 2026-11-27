@@ -73,6 +73,40 @@ struct LeadImageTests {
 		#expect(result.map(\.number) == [1, 2, 4])
 	}
 
+	@Test(arguments: [
+		("l-intro-1794833364.jpg", "intro-1794833364.jpg", true),
+		("intro-1794833364-large.jpg", "intro-1794833364.jpg", true),
+		("intro-1794833364.sm.jpg", "intro-1794833364.jpg", true),
+		("intro-1794833364.webp", "intro-1794833364.jpg", false),
+		("image-1.jpg", "1.jpg", false),
+		("a-longer-prefix-intro-1794833364.jpg", "intro-1794833364.jpg", false),
+		("lintro-1794833364.jpg", "intro-1794833364.jpg", false),
+	])
+	func sameImageIgnoresShortSizeLabels(key: String, otherKey: String, expected: Bool) {
+		#expect(ImageMatcher.isSameImage(key, otherKey) == expected)
+		#expect(ImageMatcher.isSameImage(otherKey, key) == expected)
+	}
+
+	@Test func restoresOpenGraphImageWithSizeLabelAboveWidget() {
+		// The shape of a Jalopnik article, where og:image names a labeled size of the hero
+		// and a widget sits between the hero and the first paragraph.
+		let paragraph = "<p>\(String(repeating: "A sentence from the body of the article. ", count: 3))</p>"
+		let blocks = blocks(for: """
+			<body><article class="news-post">
+			<div class="news-article"><h1>Title</h1></div>
+			<div class="slide-key image-holder"><picture><img src="https://example.com/img/intro-1794833364.jpg" alt="A bike"></picture>
+			<a class="gallery-image-credit" href="https://commons.wikimedia.org/">Someone / Wikimedia Commons</a></div>
+			<div class="add-on-google-heading">Add Example on Google:</div>
+			<div class="columns-holder">\(paragraph)\(paragraph)</div>
+			</article></body>
+			""")
+		let selected = blocks.filter { [5, 6].contains($0.number) }
+		let result = ContentExtractor.includingLeadImage(in: blocks, selected: selected, imageURL: "https://example.com/img/l-intro-1794833364.jpg")
+
+		#expect(blocks.count == 6)
+		#expect(result.map(\.number) == [2, 5, 6])
+	}
+
 	@Test func keepsAdjacentImageWithoutOpenGraph() {
 		let blocks = blocks(for: #"<body><div class="post"><figure><img src="a.jpg"></figure><p>First.</p></div></body>"#)
 		let result = ContentExtractor.includingLeadImage(in: blocks, selected: [blocks[1]], imageURL: nil)

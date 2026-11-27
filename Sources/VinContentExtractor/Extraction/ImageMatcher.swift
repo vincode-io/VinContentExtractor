@@ -9,16 +9,54 @@ import Foundation
 ///
 /// The lead image URL from `og:image` usually differs from the `<img>` source: it may be
 /// served from a CDN, carry resizing query parameters, or point at a different size of
-/// the same upload (WordPress names these like `photo-1024x768.jpg`). So images are
-/// compared by file name, with size suffixes removed.
+/// the same upload (WordPress names these like `photo-1024x768.jpg`, other sites like
+/// `l-photo.jpg`). So images are compared by file name, with size suffixes and labels removed.
 enum ImageMatcher {
+
+	/// The shortest file name, without its extension, that's matched despite an added size label,
+	/// so short generic names like `1.jpg` and `image-1.jpg` aren't taken for the same picture.
+	private static let minimumLabeledStemLength = 8
+	/// The longest size label, such as `l`, `sm`, `large`, or `original`, ignored when matching file names.
+	private static let maximumSizeLabelLength = 8
+	private static let labelSeparators: Set<Character> = ["-", "_", "."]
 
 	/// Whether any image in `block` matches `imageURL`.
 	static func block(_ block: ContentBlock, contains imageURL: String) -> Bool {
 		guard let key = fileKey(for: imageURL) else {
 			return false
 		}
-		return imageSources(in: block).contains { fileKey(for: $0) == key }
+		return imageSources(in: block).contains { source in
+			fileKey(for: source).map { isSameImage(key, $0) } ?? false
+		}
+	}
+
+	/// Whether two file keys name the same picture. Besides an exact match, a short size label
+	/// that one name adds before or after the other, like `l-photo-1234.jpg` for `photo-1234.jpg`,
+	/// is ignored.
+	static func isSameImage(_ key: String, _ otherKey: String) -> Bool {
+		guard key != otherKey else {
+			return true
+		}
+
+		let (shorter, longer) = key.count < otherKey.count ? (key, otherKey) : (otherKey, key)
+		guard let (shortStem, shortExtension) = splitExtension(of: shorter),
+			  let (longStem, longExtension) = splitExtension(of: longer),
+			  shortExtension == longExtension,
+			  shortStem.count >= minimumLabeledStemLength,
+			  (1...maximumSizeLabelLength).contains(longStem.count - shortStem.count - 1) else {
+			return false
+		}
+
+		let isPrefixed = longStem.hasSuffix(shortStem) && longStem.dropLast(shortStem.count).last.map(labelSeparators.contains) == true
+		let isSuffixed = longStem.hasPrefix(shortStem) && longStem.dropFirst(shortStem.count).first.map(labelSeparators.contains) == true
+		return isPrefixed || isSuffixed
+	}
+
+	private static func splitExtension(of fileName: String) -> (stem: Substring, pathExtension: Substring)? {
+		guard let dot = fileName.lastIndex(of: ".") else {
+			return nil
+		}
+		return (fileName[..<dot], fileName[fileName.index(after: dot)...])
 	}
 
 	/// Every image URL referenced by the block, including `srcset` candidates and lazy loading attributes.
