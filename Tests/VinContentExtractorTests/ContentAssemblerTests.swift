@@ -57,6 +57,49 @@ struct ContentAssemblerTests {
 		#expect(html == "<p>Loose <b>text</b></p>\n")
 	}
 
+	@Test func dropsRepeatedSizesOfAnImage() {
+		// Ars Technica shows one of two sizes of the hero image depending on the screen width.
+		let html = assemble(#"""
+		<figure><a href="/uploads/bird.jpg">\#
+		<img class="hidden" src="/uploads/bird-640x427.jpg" srcset="/uploads/bird-640x427.jpg 640w, /uploads/bird-1024x683.jpg 1024w">\#
+		<img class="intro-image" src="/uploads/bird-1152x648.jpg">\#
+		</a></figure>
+		"""#)
+
+		#expect(html.contains("bird-640x427.jpg"))
+		#expect(!html.contains("bird-1152x648.jpg"))
+	}
+
+	@Test func dropsRepeatedCropsOfAnImage() {
+		// The Verge shows one of two crops of the hero image depending on the screen width.
+		let html = assemble(#"""
+		<div class="entry-image">\#
+		<div class="mobile"><img src="https://cdn.example.com/2026/03/Lamp.jpg?crop=0,0,100,100&amp;w=2400"></div>\#
+		<div class="desktop"><img src="https://cdn.example.com/2026/03/Lamp.jpg?crop=0,10,100,78&amp;w=2400"></div>\#
+		</div>
+		"""#)
+
+		#expect(html.components(separatedBy: "<img").count == 2)
+		#expect(html.contains("crop=0,0,100,100"))
+	}
+
+	@Test func dropsRepeatedPictureElements() {
+		let html = assemble(#"""
+		<p><picture><source srcset="/a/photo.webp"><img src="/a/photo.jpg"></picture></p>\#
+		<p><picture><source srcset="/a/photo-800x600.webp"><img src="/a/photo-800x600.jpg"></picture></p>
+		"""#)
+
+		#expect(html.components(separatedBy: "<picture").count == 2)
+		#expect(!html.contains("800x600"))
+	}
+
+	@Test func keepsDifferentImagesWithTheSameName() {
+		let html = assemble(#"<p><img src="/posts/1/image.jpg"></p><p><img src="/posts/2/image.jpg"></p>"#)
+
+		#expect(html.contains("/posts/1/image.jpg"))
+		#expect(html.contains("/posts/2/image.jpg"))
+	}
+
 	@Test func preservesEncodedText() {
 		let html = assemble("<p>Fish &amp; chips &lt;3</p>")
 

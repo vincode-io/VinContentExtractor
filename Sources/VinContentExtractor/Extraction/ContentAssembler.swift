@@ -38,6 +38,7 @@ struct ContentAssembler {
 
 	func html(for blocks: [ContentBlock]) -> String {
 		var html = ""
+		var writtenPictures = Set<String>()
 		for block in blocks {
 			// Loose text has no element of its own, so give it a paragraph.
 			let isLooseText = block.tag == ContentBlock.looseTextTag
@@ -45,7 +46,7 @@ struct ContentAssembler {
 				html += "<p>"
 			}
 			for node in block.nodes {
-				serialize(node, into: &html)
+				serialize(node, into: &html, writtenPictures: &writtenPictures)
 			}
 			if isLooseText {
 				html += "</p>"
@@ -55,15 +56,33 @@ struct ContentAssembler {
 		return html
 	}
 
-	private func serialize(_ node: HTMLNode, into html: inout String) {
+	/// Writes out a node and its children. Images showing a picture that's already been written are
+	/// left out, since pages often include a second copy of a picture, such as a differently cropped
+	/// one for wider screens, and rely on CSS to show only one of them.
+	private func serialize(_ node: HTMLNode, into html: inout String, writtenPictures: inout Set<String>) {
 		switch node.kind {
 		case .text:
 			html += node.rawText
 		case .document:
 			for child in node.children {
-				serialize(child, into: &html)
+				serialize(child, into: &html, writtenPictures: &writtenPictures)
 			}
 		case .element:
+			if node.name == "img" {
+				let pictures = ImageMatcher.pictureKeys(of: node)
+				guard pictures.isDisjoint(with: writtenPictures) else {
+					return
+				}
+				writtenPictures.formUnion(pictures)
+			} else if node.name == "picture" {
+				// Leave out the whole element, with its `source` alternatives, when its image is a repeat.
+				// Its image records itself as written when it's serialized below.
+				let pictures = node.descendants(named: "img").reduce(into: Set<String>()) { $0.formUnion(ImageMatcher.pictureKeys(of: $1)) }
+				guard pictures.isDisjoint(with: writtenPictures) else {
+					return
+				}
+			}
+
 			html += "<\(node.name)"
 			for attribute in cleanedAttributes(of: node) {
 				html += " \(attribute.name)=\"\(HTMLEntities.encodeAttribute(attribute.value))\""
@@ -74,7 +93,7 @@ struct ContentAssembler {
 				return
 			}
 			for child in node.children {
-				serialize(child, into: &html)
+				serialize(child, into: &html, writtenPictures: &writtenPictures)
 			}
 			html += "</\(node.name)>"
 		}

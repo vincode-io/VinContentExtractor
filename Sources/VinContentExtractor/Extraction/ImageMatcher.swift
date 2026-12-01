@@ -62,30 +62,49 @@ enum ImageMatcher {
 	/// Every image URL referenced by the block, including `srcset` candidates and lazy loading attributes.
 	static func imageSources(in block: ContentBlock) -> [String] {
 		var sources = [String]()
-
-		func collect(from node: HTMLNode) {
-			guard node.name == "img" || node.name == "source" else {
-				return
-			}
-			for name in ["src", "data-src", "data-lazy-src", "data-original"] {
-				if let value = node.attribute(name) {
-					sources.append(value)
-				}
-			}
-			for name in ["srcset", "data-srcset", "data-lazy-srcset"] {
-				for candidate in node.attribute(name)?.split(separator: ",") ?? [] {
-					if let url = candidate.split(whereSeparator: \.isWhitespace).first {
-						sources.append(String(url))
-					}
-				}
-			}
-		}
-
 		for node in block.nodes {
-			collect(from: node)
-			node.forEachDescendant(collect)
+			sources += imageSources(of: node)
+			node.forEachDescendant { sources += imageSources(of: $0) }
 		}
 		return sources
+	}
+
+	/// The image URLs an `img` or `source` element references, or none for any other element.
+	static func imageSources(of node: HTMLNode) -> [String] {
+		guard node.name == "img" || node.name == "source" else {
+			return []
+		}
+
+		var sources = [String]()
+		for name in ["src", "data-src", "data-lazy-src", "data-original"] {
+			if let value = node.attribute(name) {
+				sources.append(value)
+			}
+		}
+		for name in ["srcset", "data-srcset", "data-lazy-srcset"] {
+			for candidate in node.attribute(name)?.split(separator: ",") ?? [] {
+				if let url = candidate.split(whereSeparator: \.isWhitespace).first {
+					sources.append(String(url))
+				}
+			}
+		}
+		return sources
+	}
+
+	/// Keys naming the pictures an `img` element shows, so a second copy of the same picture can be
+	/// recognized. Pages often include the same picture twice, cropped or sized differently, and show
+	/// only one with CSS depending on the screen size. Unlike `fileKey(for:)`, each key keeps the
+	/// file's directory, so unrelated images with a generic name like `image.jpg` don't match.
+	static func pictureKeys(of image: HTMLNode) -> Set<String> {
+		Set(imageSources(of: image).compactMap { source in
+			guard let fileKey = fileKey(for: source) else {
+				return nil
+			}
+			let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+			let path = URL(string: trimmed)?.path() ?? String(trimmed.split(separator: "?").first ?? "")
+			let directory = path.split(separator: "/").dropLast().joined(separator: "/").lowercased()
+			return "\(directory)/\(fileKey)"
+		})
 	}
 
 	/// The lowercased file name of an image URL without its extension's size suffix,
