@@ -109,6 +109,8 @@ enum ImageMatcher {
 
 	/// The lowercased file name of an image URL without its extension's size suffix,
 	/// such as `photo.jpg` for `https://cdn.example.com/2026/photo-1024x768.jpg?w=640`.
+	/// Custom crops that WordPress plugins add a timestamp to after the size, like
+	/// `photo-1152x648-1796248048.jpg`, have the timestamp removed too.
 	static func fileKey(for urlString: String) -> String? {
 		let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !trimmed.hasPrefix("data:") else {
@@ -119,7 +121,7 @@ enum ImageMatcher {
 		guard let fileName = path.split(separator: "/").last?.lowercased(), fileName.contains(".") else {
 			return nil
 		}
-		return fileName.replacing(/-\d+x\d+(?=\.[a-z0-9]+$)/, with: "")
+		return fileName.replacing(/-\d+x\d+(?:-\d+)?(?=\.[a-z0-9]+$)/, with: "")
 	}
 
 }

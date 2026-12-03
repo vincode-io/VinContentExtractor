@@ -15,6 +15,7 @@ struct LeadImageTests {
 	@Test(arguments: [
 		("https://example.com/uploads/2026/11/Photo.png?resize=1200,628", "photo.png"),
 		("https://i0.wp.com/example.com/uploads/photo-1024x768.jpg?w=640&ssl=1", "photo.jpg"),
+		("https://cdn.example.com/uploads/photo-1152x648-1796248048.jpg", "photo.jpg"),
 		("/uploads/photo.webp", "photo.webp"),
 	])
 	func fileKeysIgnoreHostQueryAndSizeSuffix(url: String, expected: String) {

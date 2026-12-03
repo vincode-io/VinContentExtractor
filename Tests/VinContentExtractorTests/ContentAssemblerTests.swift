@@ -62,12 +62,12 @@ struct ContentAssemblerTests {
 		let html = assemble(#"""
 		<figure><a href="/uploads/bird.jpg">\#
 		<img class="hidden" src="/uploads/bird-640x427.jpg" srcset="/uploads/bird-640x427.jpg 640w, /uploads/bird-1024x683.jpg 1024w">\#
-		<img class="intro-image" src="/uploads/bird-1152x648.jpg">\#
+		<img class="intro-image" src="/uploads/bird-1152x648-1796248048.jpg" srcset="/uploads/bird-1152x648-1796248048.jpg 1152w, /uploads/bird-384x216-1796248047.jpg 384w">\#
 		</a></figure>
 		"""#)
 
 		#expect(html.contains("bird-640x427.jpg"))
-		#expect(!html.contains("bird-1152x648.jpg"))
+		#expect(!html.contains("bird-1152x648"))
 	}
 
 	@Test func dropsRepeatedCropsOfAnImage() {
