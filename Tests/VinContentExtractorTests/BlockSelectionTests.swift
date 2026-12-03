@@ -126,6 +126,29 @@ struct BlockSelectionTests {
 		#expect(ContentExtractor.droppingTrailingBlocks(of: blocks).map(\.tag) == ["p", "p", "p", "p", "p", "ol"])
 	}
 
+	/// On a Verge article, the model replied with a range that ended at the first body paragraph,
+	/// leaving out the rest of the article.
+	@Test func extendsSelectionThroughArticleBody() {
+		let paragraph = "<p>\(String(repeating: "Some words of the article. ", count: 6))</p>"
+		let blocks = BlockSegmenter.segment(HTMLParser.parse("""
+			<div class="headline"><h1>The Title</h1><p>A dek that sums up the story in a sentence or two.</p></div>
+			<div class="body">\(paragraph)\(paragraph)<h2>Subheading</h2>\(paragraph)</div>
+			<div class="follow"><p>\(String(repeating: "Follow topics and authors from this story. ", count: 3))</p></div>
+			"""))
+		let extended = ContentExtractor.extendingArticleBody(in: blocks, selected: [1, 2, 3])
+
+		#expect(extended == [1, 2, 3, 4, 6])
+		#expect(ContentExtractor.fillingGaps(in: blocks, selected: extended).map(\.number) == [1, 2, 3, 4, 5, 6])
+	}
+
+	@Test func stopsExtendingAtLinkBox() {
+		let paragraph = "<p>\(String(repeating: "Some words of the article. ", count: 6))</p>"
+		let linkBox = #"<p><a href="/a">\#(String(repeating: "A long headline for a related story. ", count: 3))</a></p>"#
+		let blocks = BlockSegmenter.segment(HTMLParser.parse(#"<div class="body">\#(paragraph)\#(linkBox)\#(paragraph)</div>"#))
+
+		#expect(ContentExtractor.extendingArticleBody(in: blocks, selected: [1]) == [1])
+	}
+
 	@Test func promptLinesDescribeBlocks() throws {
 		let blocks = BlockSegmenter.segment(HTMLParser.parse(#"<div class="nav"><p><a href="/">Home</a></p></div><img src="a.jpg" alt="Chart">"#))
 

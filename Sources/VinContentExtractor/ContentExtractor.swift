@@ -50,7 +50,8 @@ public struct ContentExtractor: Sendable {
 		}
 
 		let classifier = BlockClassifier()
-		let selectedNumbers = try await classifier.mainContentBlockNumbers(in: blocks, title: metadata.title)
+		let classifiedNumbers = try await classifier.mainContentBlockNumbers(in: blocks, title: metadata.title)
+		let selectedNumbers = Self.extendingArticleBody(in: blocks, selected: classifiedNumbers)
 		// The title heading is removed before looking for the lead image, since the hero
 		// image often sits between the title and the first paragraph.
 		let refinedBlocks = Self.refine(Self.fillingGaps(in: blocks, selected: selectedNumbers), title: metadata.title)
@@ -81,6 +82,41 @@ public struct ContentExtractor: Sendable {
 // MARK: - Selection Cleanup
 
 extension ContentExtractor {
+
+	/// Adds the paragraphs the model left out next to the selected ones in the article body.
+	///
+	/// The model sometimes replies with a range that stops early, such as `5-15` when the body
+	/// runs on to block 18, cutting the article off after its first paragraph. Starting at each
+	/// selected block in the article body's container, the prose that follows or precedes it in
+	/// the same container is added. Headings and images are stepped over so the walk can reach
+	/// the prose beyond them, and `fillingGaps(in:selected:)` adds them back afterwards. The walk
+	/// stops at a block in another container or at one that isn't prose, such as a link box.
+	static func extendingArticleBody(in blocks: [ContentBlock], selected: Set<Int>) -> Set<Int> {
+		guard let body = articleBody(in: blocks.filter { selected.contains($0.number) }) else {
+			return selected
+		}
+
+		func isStructural(_ block: ContentBlock) -> Bool {
+			block.linkDensity < 0.5 && (block.isHeading || (block.hasMedia && block.text.count < 200))
+		}
+
+		var extended = selected
+		for index in blocks.indices where selected.contains(blocks[index].number) && blocks[index].container == body.container {
+			for step in [-1, 1] {
+				var next = index + step
+				while blocks.indices.contains(next), blocks[next].container == body.container {
+					let block = blocks[next]
+					if proseLength(of: block) > 0 {
+						extended.insert(block.number)
+					} else if !isStructural(block) && !selected.contains(block.number) {
+						break
+					}
+					next += step
+				}
+			}
+		}
+		return extended
+	}
 
 	/// Returns the selected blocks in document order, also including a heading or image
 	/// that sits alone between two selected blocks. The model sometimes skips these
